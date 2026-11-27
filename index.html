@@ -944,10 +944,10 @@
                     <div id="packer-treated-controls"></div>
                     <div class="profile-section-label" style="margin-top:10px">Sandcat Capacity</div>
                     <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
-                        <button id="sandcat-cap-150" onclick="setSandcatCapacity(150)" style="flex:1;padding:10px;border:1px solid var(--border);border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;background:var(--bg-body);color:var(--text-secondary);transition:all 0.2s">150 BBL</button>
-                        <button id="sandcat-cap-185" onclick="setSandcatCapacity(185)" style="flex:1;padding:10px;border:1px solid var(--border);border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;background:var(--bg-body);color:var(--text-secondary);transition:all 0.2s">185 BBL</button>
+                        <input type="number" id="sandcat-cap-input" inputmode="numeric" min="10" max="500" step="1" placeholder="185" onchange="setSandcatCapacity(this.value)" style="flex:1;padding:10px;border:1px solid var(--border);border-radius:6px;font-size:16px;background:var(--bg-body);color:var(--text-primary)">
+                        <span style="font-size:13px;color:var(--text-secondary);white-space:nowrap" id="sandcat-cap-inches">BBL</span>
                     </div>
-                    <div style="font-size:11px;color:var(--text-secondary);margin-top:4px">Sets the Full button BBL and fill bar max for Sandcat tanks</div>
+                    <div style="font-size:11px;color:var(--text-secondary);margin-top:4px">Sets what the Full button fills a Sandcat to, and its fill bar max. Common sizes: 150, 175, 185.</div>
                 </div>
             </div>
             <!-- App Settings -->
@@ -5643,38 +5643,45 @@ function updateTank(side,id,field,val) {
 // Debounce timer for Firebase saves during rapid input
 let _tankSaveTimer = null;
 function getSandcatCapacity() {
-    return parseInt(localStorage.getItem('ips_sandcat_cap') || '185');
+    const v = parseFloat(localStorage.getItem('ips_sandcat_cap'));
+    return (v >= 10 && v <= 500) ? v : 185;
+}
+
+// Inches on the stick chart that hold a given volume (inverse of inchesToBbl, interpolated)
+function bblToInchesExact(bbl) {
+    if (bbl <= 0) return 0;
+    if (bbl >= STICK_CHART[104]) return 104;
+    let prevIn = 0, prevBbl = 0;
+    for (let i = 1; i <= 104; i++) {
+        const b = STICK_CHART[i];
+        if (b >= bbl) return Math.round((prevIn + (bbl - prevBbl) / (b - prevBbl)) * 100) / 100;
+        prevIn = i; prevBbl = b;
+    }
+    return 104;
 }
 
 function getSandcatFullInches() {
-    // 185 BBL = 41.4", 150 BBL = 33.5" (proportional)
-    const cap = getSandcatCapacity();
-    return cap === 150 ? 33.5 : 41.4;
+    // Height on the stick chart that matches the Sandcat capacity (e.g. 185 BBL = 41.4")
+    return bblToInchesExact(getSandcatCapacity());
 }
 
 function setSandcatCapacity(cap) {
-    localStorage.setItem('ips_sandcat_cap', String(cap));
+    const v = Math.round(parseFloat(cap));
+    if (!(v >= 10 && v <= 500)) { alert('Enter a Sandcat capacity between 10 and 500 BBL'); const inp = document.getElementById('sandcat-cap-input'); if (inp) inp.value = getSandcatCapacity(); return; }
+    localStorage.setItem('ips_sandcat_cap', String(v));
     updateSandcatCapUI();
     render(); // re-render fill bars
 }
 
 function updateSandcatCapUI() {
     const cap = getSandcatCapacity();
-    const btn150 = document.getElementById('sandcat-cap-150');
-    const btn185 = document.getElementById('sandcat-cap-185');
-    if (btn150) {
-        btn150.style.background = cap === 150 ? 'var(--accent)' : 'var(--bg-body)';
-        btn150.style.color = cap === 150 ? '#000' : 'var(--text-secondary)';
-        btn150.style.borderColor = cap === 150 ? 'var(--accent)' : 'var(--border)';
-    }
-    if (btn185) {
-        btn185.style.background = cap === 185 ? 'var(--accent)' : 'var(--bg-body)';
-        btn185.style.color = cap === 185 ? '#000' : 'var(--text-secondary)';
-        btn185.style.borderColor = cap === 185 ? 'var(--accent)' : 'var(--border)';
-    }
+    const inp = document.getElementById('sandcat-cap-input');
+    if (inp && document.activeElement !== inp) inp.value = cap;
+    const lbl = document.getElementById('sandcat-cap-inches');
+    if (lbl) lbl.textContent = 'BBL = ' + getSandcatFullInches() + '"';
 }
 
-function setSandcatFull(id) { const tank=data.returnTanks.find(t=>t.id===id); if(tank){const fi=getSandcatFullInches();tank.inches=fi;tank.bbls=inchesToBbl(fi);tank.estimated=false;tank.lastStrapTime=new Date().toISOString();tank.lastStrapBy=profileData.initials||'';tank._updatedAt=Date.now();tank._updatedBy=profileData.initials||'';saveData();render();} }
+function setSandcatFull(id) { const tank=data.returnTanks.find(t=>t.id===id); if(tank){const fi=getSandcatFullInches();tank.inches=fi;tank.bbls=Math.round(getSandcatCapacity());tank.estimated=false;tank.lastStrapTime=new Date().toISOString();tank.lastStrapBy=profileData.initials||'';tank._updatedAt=Date.now();tank._updatedBy=profileData.initials||'';saveData();render();} }
 
 function calculateTotals() {
     const totals = { system: 0 };
@@ -5879,7 +5886,7 @@ function getTankFillColor(color) {
     };
     return colors[color] || colors.other;
 }
-function renderTankCard(tank,side) { const color=getColor(tank),badge=getBadgeText(tank); const maxBbl=tank.type==='sandcat'?185:tank.type==='mixingplant'?40:500; const fillPct=Math.min(100,Math.round((tank.bbls/maxBbl)*100)); const fc=tankFill(tank); const _hasCustomClr=tankHasCustomColor(tank); const _hex=tankHex(tank); const _nameStyle=_hasCustomClr?' style="color:'+_hex+'"':''; const _badgeStyle=_hasCustomClr?' style="background:'+hexToRgba(_hex,0.2)+';color:'+_hex+'"':''; const _borderStyle=_hasCustomClr?'border-left-color:'+_hex+';':''; const _gearBtn='<button class="gear-btn" title="Tank settings" onclick="openTankSettings(\''+side+'\','+tank.id+')"><svg viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.07.63-.07.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.48.48 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z\"/></svg></button>'; const _ofsBadge=(tank.laserOffset?'<span class="tank-badge badge-offset" title="Custom laser offset for this tank">OFS '+tank.laserOffset+'&quot;</span>':'');  let dd=''; if(side==='return'&&hasContentsDropdown(tank)){dd='<div class="input-group contains-group"><label>Contains</label><select onchange="updateTank(\''+side+'\','+tank.id+',\'contents\',this.value)">'+contentsOptions.concat(customFluidOptions()).map(o=>'<option value="'+o.value+'"'+(tank.contents===o.value?' selected':'')+'>'+escHtml(o.label)+'</option>').join('')+'</select></div>';} let fullBtn=tank.type==='sandcat'?'<button class="full-btn" onclick="setSandcatFull('+tank.id+')">Full</button>':''; let nameClass='color-'+color; if(tank.type==='return'&&!tank.contents)nameClass='color-return'; 
+function renderTankCard(tank,side) { const color=getColor(tank),badge=getBadgeText(tank); const maxBbl=tank.type==='sandcat'?getSandcatCapacity():tank.type==='mixingplant'?40:500; const fillPct=Math.min(100,Math.round((tank.bbls/maxBbl)*100)); const fc=tankFill(tank); const _hasCustomClr=tankHasCustomColor(tank); const _hex=tankHex(tank); const _nameStyle=_hasCustomClr?' style="color:'+_hex+'"':''; const _badgeStyle=_hasCustomClr?' style="background:'+hexToRgba(_hex,0.2)+';color:'+_hex+'"':''; const _borderStyle=_hasCustomClr?'border-left-color:'+_hex+';':''; const _gearBtn='<button class="gear-btn" title="Tank settings" onclick="openTankSettings(\''+side+'\','+tank.id+')"><svg viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.07.63-.07.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.48.48 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z\"/></svg></button>'; const _ofsBadge=(tank.laserOffset?'<span class="tank-badge badge-offset" title="Custom laser offset for this tank">OFS '+tank.laserOffset+'&quot;</span>':'');  let dd=''; if(side==='return'&&hasContentsDropdown(tank)){dd='<div class="input-group contains-group"><label>Contains</label><select onchange="updateTank(\''+side+'\','+tank.id+',\'contents\',this.value)">'+contentsOptions.concat(customFluidOptions()).map(o=>'<option value="'+o.value+'"'+(tank.contents===o.value?' selected':'')+'>'+escHtml(o.label)+'</option>').join('')+'</select></div>';} let fullBtn=tank.type==='sandcat'?'<button class="full-btn" onclick="setSandcatFull('+tank.id+')">Full</button>':''; let nameClass='color-'+color; if(tank.type==='return'&&!tank.contents)nameClass='color-return'; 
 /* Build top row: tank name only (update badge is positioned top-right) */
 let topRow=''; 
 topRow+='<span class="tank-name '+nameClass+'"'+_nameStyle+'>'+escHtml(tank.name)+'</span>'; 
@@ -7888,7 +7895,7 @@ function processVoiceInput(text) {
         // Check for "full" keyword on sandcat tank
         if (text.includes('full') && voiceCurrentTank && voiceCurrentTank.type === 'sandcat') {
             const fullIn = getSandcatFullInches();
-            const fullBbl = inchesToBbl(fullIn);
+            const fullBbl = Math.round(getSandcatCapacity());
             voicePendingInches = fullIn;
             voicePendingBbls = fullBbl;
             updateVoiceStatus(`Full = ${fullBbl} BBL`, speakableName(voiceCurrentTank.name));
